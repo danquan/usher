@@ -640,12 +640,16 @@ int main(int argc, char** argv) {
                         if (a.name == nid_to_consider || T.is_ancestor(nid_to_consider,a.name)) {
                             continue;
                         }
+
+                        // Quan: It't not neccessary to traverse all candidate of acceptor
+                        // because they're sorted in increasing order by parsimony
+                        if (orig_parsimony < d.parsimony + a.parsimony + parsimony_improvement) {
+                            break;
+                        }
                         
                         // Ensure donor and acceptor are not the same and
                         // node total parsimony is less than the maximum allowed
-                        if ((d.name!=a.name) &&
-                        //(!T.is_ancestor(nid_to_consider,d.name)) && (!T.is_ancestor(nid_to_consider,a.name)) &&
-                        (orig_parsimony >= d.parsimony + a.parsimony + parsimony_improvement)) {
+                        if (d.name!=a.name) {
                             
                             Pruned_Sample donor("curr-donor");
                             donor.sample_mutations.clear();
@@ -679,7 +683,7 @@ int main(int argc, char** argv) {
                                     }
                                 }
                                 if ((mut.position > end_range_low) && (mut.position <= end_range_high)) {
-                                    bool in_pruned_sample = false;
+                                    // bool in_pruned_sample = false;
                                     // for (auto mut2: pruned_sample.sample_mutations) {
                                     //     if (mut.position == mut2.position) {
                                     //         in_pruned_sample = true;
