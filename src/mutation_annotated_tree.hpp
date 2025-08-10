@@ -93,6 +93,7 @@ class Node {
     Node* parent;
     std::vector<Node*> children;
     std::vector<Mutation> mutations;
+    bool visit_by_dfs = false;
     size_t dfs_idx;
     size_t dfs_end_idx;
 
@@ -147,7 +148,11 @@ class Tree {
     void remove_node (std::string nid, bool move_level);
     void remove_single_child_nodes();
     void move_node (std::string source, std::string destination, bool move_level=true);
+    /* breadth first search */
     std::vector<Node*> breadth_first_expansion(std::string nid="");
+    /* depth first search without recursive*/
+    std::vector<Node*> depth_first_expansion(std::string nid);
+    /* depth first search*/
     std::vector<Node*> depth_first_expansion(Node* node=NULL) const;
 
     size_t get_parsimony_score();

@@ -694,6 +694,7 @@ Mutation_Annotated_Tree::Node::Node() {
     identifier = "";
     parent = NULL;
     branch_length = -1.0;
+    visit_by_dfs = false;
     clade_annotations.clear();
     mutations.clear();
 }
@@ -703,6 +704,7 @@ Mutation_Annotated_Tree::Node::Node (std::string id, float len) {
     parent = NULL;
     level = 1;
     branch_length = len;
+    visit_by_dfs = false;
     mutations.clear();
 }
 
@@ -711,6 +713,7 @@ Mutation_Annotated_Tree::Node::Node (std::string id, Node* p, float len) {
     parent = p;
     level = p->level + 1;
     branch_length = len;
+    visit_by_dfs = false;
     mutations.clear();
 }
 
@@ -919,6 +922,14 @@ Mutation_Annotated_Tree::Node* Mutation_Annotated_Tree::Tree::get_node (std::str
 
 bool Mutation_Annotated_Tree::Tree::is_ancestor (std::string anc_id, std::string nid) const {
     Node* node = get_node(nid);
+    
+    // if tree was traversed with dfs, then we could use euler tour (dfs order) to check
+    if (node->visit_by_dfs) {
+        Node *anc_node = get_node(anc_id);
+
+        return anc_node->dfs_idx < node->dfs_idx && node->dfs_idx <= anc_node->dfs_end_idx;
+    }
+
     while (node->parent != NULL) {
         node = node->parent;
         if (node->identifier == anc_id) {
@@ -1244,6 +1255,41 @@ std::vector<Mutation_Annotated_Tree::Node*> Mutation_Annotated_Tree::Tree::bread
 
         for (auto c: curr_node->children) {
             remaining_nodes.push(c);
+        }
+    }
+
+    return traversal;
+}
+
+std::vector<Mutation_Annotated_Tree::Node *> Mutation_Annotated_Tree::Tree::depth_first_expansion(std::string nid) {
+    std::vector<Node*> traversal;
+
+    if (nid == "") {
+        if (root == NULL) {
+            return traversal;
+        }
+        nid = root->identifier;
+    }
+
+    Node *node = all_nodes[nid];
+
+    size_t idx = 0;
+    std::stack<Node *> remaining_nodes;
+    remaining_nodes.push(node);
+
+    while (remaining_nodes.size() > 0) {
+        Node *curr_node = remaining_nodes.top();
+
+        if (!curr_node->visit_by_dfs) {
+            curr_node->dfs_idx = idx++;
+            curr_node->visit_by_dfs = true;
+            traversal.push_back(curr_node);
+            for (auto c : curr_node->children) {
+                remaining_nodes.push(c);
+            }
+        } else {
+            curr_node->dfs_end_idx = idx - 1;
+            remaining_nodes.pop();
         }
     }
 

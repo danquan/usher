@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
     timer.Start();
 
     fprintf(stderr, "Finding the branches with number of mutations equal to or exceeding %u.\n", branch_len);
-    auto bfs = T.breadth_first_expansion();
+    auto dfs = T.depth_first_expansion("");
 
     tbb::concurrent_unordered_set<std::string> nodes_to_consider;
 
@@ -227,10 +227,10 @@ int main(int argc, char** argv) {
         }
         infile.close();
     } else {
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, bfs.size()),
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, dfs.size()),
         [&](const tbb::blocked_range<size_t> r) {
             for (size_t i=r.begin(); i<r.end(); ++i) {
-                auto n = bfs[i];
+                auto n = dfs[i];
                 if (n == T.root) {
                     continue;
                 }
@@ -279,8 +279,8 @@ int main(int argc, char** argv) {
 
     std::unordered_map<MAT::Node*, size_t> tree_num_leaves;
 
-    for (int i=int(bfs.size())-1; i>=0; i--) {
-        auto n = bfs[i];
+    for (int i = int(dfs.size()) - 1; i >= 0; i--) {
+        auto n = dfs[i];
         size_t desc = 1;
         for (auto child: n->children) {
             desc += tree_num_leaves[child];
@@ -316,7 +316,7 @@ int main(int argc, char** argv) {
         }
         size_t num_mutations = pruned_sample.sample_mutations.size();
 
-        size_t total_nodes = bfs.size();
+        size_t total_nodes = dfs.size();
 
         std::vector<std::vector<MAT::Mutation>> node_excess_mutations(total_nodes);
         std::vector<std::vector<MAT::Mutation>> imputed_mutations(total_nodes);
@@ -343,7 +343,7 @@ int main(int argc, char** argv) {
         tbb::parallel_for( tbb::blocked_range<size_t>(0, total_nodes),
         [&](tbb::blocked_range<size_t> r) {
             for (size_t k=r.begin(); k<r.end(); ++k) {
-                if (tree_num_leaves[bfs[k]] < num_descendants) {
+                if (tree_num_leaves[dfs[k]] < num_descendants) {
                     continue;
                 }
 
@@ -351,7 +351,7 @@ int main(int argc, char** argv) {
 
                 mapper2_input inp;
                 inp.T = &T;
-                inp.node = bfs[k];
+                inp.node = dfs[k];
                 inp.missing_sample_mutations = &pruned_sample.sample_mutations;
                 inp.excess_mutations = &node_excess_mutations[k];
                 inp.imputed_mutations = &imputed_mutations[k];
@@ -382,7 +382,7 @@ int main(int argc, char** argv) {
         size_t at = 0;
         for (size_t i = 0; i<num_mutations; i++) {
             for (size_t j=i; j<num_mutations; j++) {
-                fprintf(stderr, "\rTrying %zu of %zu breakpoint pairs.", ++at, num_mutations*(1+num_mutations)/2);
+                // fprintf(stderr, "\rTrying %zu of %zu breakpoint pairs.", ++at, num_mutations*(1+num_mutations)/2);
                 Pruned_Sample donor("donor");
                 Pruned_Sample acceptor("acceptor");
 
@@ -425,26 +425,35 @@ int main(int argc, char** argv) {
 
                         for (size_t k=r.begin(); k<r.end(); ++k) {
                             size_t num_mut = 0;
-                            if ((tree_num_leaves[bfs[k]] < num_descendants) || (T.is_ancestor(nid_to_consider,bfs[k]->identifier))) {
+                            if ((tree_num_leaves[dfs[k]] < num_descendants) || (T.is_ancestor(nid_to_consider,dfs[k]->identifier))) {
                                 continue;
                             }
                             // Is placement as sibling
-                            if (bfs[k]->is_leaf() || node_has_unique[k]) {
+                            if (dfs[k]->is_leaf() || node_has_unique[k]) {
                                 std::vector<MAT::Mutation> l2_mut;
 
                                 // Compute l2_mut
                                 for (auto m1: node_excess_mutations[k]) {
                                     bool found = false;
-                                    for (auto m2: bfs[k]->mutations) {
-                                        if (m1.is_masked()) {
-                                            break;
+                                    if (!m1.is_masked()) {
+                                        // dfs[k]->mutations is sorted increasing (check it in add_mutation())
+                                        auto m2 = std::lower_bound(
+                                            dfs[k]->mutations.begin(),
+                                            dfs[k]->mutations.end(),
+                                            m1
+                                        );
+
+                                        if (m2 != dfs[k]->mutations.end() &&
+                                                m1.position == m2->position &&
+                                                m1.mut_nuc == m2->mut_nuc) {
+                                            found = true;
                                         }
-                                        if (m1.position == m2.position) {
-                                            if (m1.mut_nuc == m2.mut_nuc) {
-                                                found = true;
-                                                break;
-                                            }
-                                        }
+                                        // for (auto m2: dfs[k]->mutations) {
+                                        //     if (m1.position == m2.position && m1.mut_nuc == m2.mut_nuc) {
+                                        //         found = true;
+                                        //         break;
+                                        //     }
+                                        // }
                                     }
                                     if (!found) {
                                         if ((m1.position < start_range_high) || (m1.position > end_range_low)) {
@@ -457,23 +466,31 @@ int main(int argc, char** argv) {
                                 }
 
                                 if (num_mut + parsimony_improvement <= (size_t) orig_parsimony) {
-                                    acceptor_nodes.emplace_back(Recomb_Node(bfs[k]->identifier, node_set_difference[k], num_mut, 'y'));
+                                    acceptor_nodes.emplace_back(Recomb_Node(dfs[k]->identifier, node_set_difference[k], num_mut, 'y'));
                                 }
                             }
                             // Else placement as child
                             else {
                                 for (auto m1: node_excess_mutations[k]) {
                                     bool found = false;
-                                    for (auto m2: bfs[k]->mutations) {
-                                        if (m1.is_masked()) {
-                                            break;
+                                    if (!m1.is_masked()) {
+                                        auto m2 = std::lower_bound(
+                                            dfs[k]->mutations.begin(),
+                                            dfs[k]->mutations.end(),
+                                            m1
+                                        );
+
+                                        if (m2 != dfs[k]->mutations.end() &&
+                                            m1.position == m2->position &&
+                                            m1.mut_nuc == m2->mut_nuc) {
+                                            found = true;
                                         }
-                                        if (m1.position == m2.position) {
-                                            if (m1.mut_nuc == m2.mut_nuc) {
-                                                found = true;
-                                                break;
-                                            }
-                                        }
+                                        // for (auto m2: dfs[k]->mutations) {
+                                        //     if (m1.position == m2.position && m1.mut_nuc == m2.mut_nuc) {
+                                        //         found = true;
+                                        //         break;
+                                        //     }
+                                        // }
                                     }
                                     if (!found) {
                                         if ((m1.position < start_range_high) || (m1.position > end_range_low)) {
@@ -486,7 +503,7 @@ int main(int argc, char** argv) {
                                 }
 
                                 if (num_mut + parsimony_improvement <= (size_t) orig_parsimony) {
-                                    acceptor_nodes.emplace_back(Recomb_Node(bfs[k]->identifier, node_set_difference[k], num_mut, 'n'));
+                                    acceptor_nodes.emplace_back(Recomb_Node(dfs[k]->identifier, node_set_difference[k], num_mut, 'n'));
                                 }
                             }
                         }
@@ -502,29 +519,37 @@ int main(int argc, char** argv) {
                     tbb::parallel_for( tbb::blocked_range<size_t>(0, total_nodes),
                     [&](tbb::blocked_range<size_t> r) {
                         for (size_t k=r.begin(); k<r.end(); ++k) {
-                            if ((tree_num_leaves[bfs[k]] < num_descendants) || (T.is_ancestor(nid_to_consider,bfs[k]->identifier))) {
+                            if ((tree_num_leaves[dfs[k]] < num_descendants) || (T.is_ancestor(nid_to_consider,dfs[k]->identifier))) {
                                 continue;
                             }
 
                             size_t num_mut = 0;
 
                             // Is placement as sibling
-                            if (bfs[k]->is_leaf() || node_has_unique[k]) {
+                            if (dfs[k]->is_leaf() || node_has_unique[k]) {
                                 std::vector<MAT::Mutation> l2_mut;
 
                                 // Compute l2_mut
                                 for (auto m1: node_excess_mutations[k]) {
                                     bool found = false;
-                                    for (auto m2: bfs[k]->mutations) {
-                                        if (m1.is_masked()) {
-                                            break;
+                                    if (!m1.is_masked()) {
+                                        auto m2 = std::lower_bound(
+                                            dfs[k]->mutations.begin(),
+                                            dfs[k]->mutations.end(),
+                                            m1
+                                        );
+
+                                        if (m2 != dfs[k]->mutations.end() &&
+                                            m1.position == m2->position &&
+                                            m1.mut_nuc == m2->mut_nuc) {
+                                            found = true;
                                         }
-                                        if (m1.position == m2.position) {
-                                            if (m1.mut_nuc == m2.mut_nuc) {
-                                                found = true;
-                                                break;
-                                            }
-                                        }
+                                        // for (auto m2: dfs[k]->mutations) {
+                                        //     if (m1.position == m2.position && m1.mut_nuc == m2.mut_nuc) {
+                                        //         found = true;
+                                        //         break;
+                                        //     }
+                                        // }
                                     }
                                     if (!found) {
                                         if ((m1.position >= start_range_high) && (m1.position <= end_range_low)) {
@@ -538,23 +563,31 @@ int main(int argc, char** argv) {
                                 }
 
                                 if (num_mut + parsimony_improvement <= (size_t) orig_parsimony) {
-                                    donor_nodes.emplace_back(Recomb_Node(bfs[k]->identifier, node_set_difference[k], num_mut, 'y'));
+                                    donor_nodes.emplace_back(Recomb_Node(dfs[k]->identifier, node_set_difference[k], num_mut, 'y'));
                                 }
                             }
                             // Else placement as child
                             else {
                                 for (auto m1: node_excess_mutations[k]) {
                                     bool found = false;
-                                    for (auto m2: bfs[k]->mutations) {
-                                        if (m1.is_masked()) {
-                                            break;
+                                    if (!m1.is_masked()) {
+                                        auto m2 = std::lower_bound(
+                                            dfs[k]->mutations.begin(),
+                                            dfs[k]->mutations.end(),
+                                            m1
+                                        );
+
+                                        if (m2 != dfs[k]->mutations.end() &&
+                                            m1.position == m2->position &&
+                                            m1.mut_nuc == m2->mut_nuc) {
+                                            found = true;
                                         }
-                                        if (m1.position == m2.position) {
-                                            if (m1.mut_nuc == m2.mut_nuc) {
-                                                found = true;
-                                                break;
-                                            }
-                                        }
+                                        // for (auto m2: dfs[k]->mutations) {
+                                        //     if (m1.position == m2.position && m1.mut_nuc == m2.mut_nuc) {
+                                        //         found = true;
+                                        //         break;
+                                        //     }
+                                        // }
                                     }
                                     if (!found) {
                                         if ((m1.position >= start_range_high) && (m1.position <= end_range_low)) {
@@ -567,7 +600,7 @@ int main(int argc, char** argv) {
                                 }
 
                                 if (num_mut + parsimony_improvement <= (size_t) orig_parsimony) {
-                                    donor_nodes.emplace_back(Recomb_Node(bfs[k]->identifier, node_set_difference[k], num_mut, 'n'));
+                                    donor_nodes.emplace_back(Recomb_Node(dfs[k]->identifier, node_set_difference[k], num_mut, 'n'));
                                 }
                             }
                         }
@@ -592,23 +625,31 @@ int main(int argc, char** argv) {
                 bool has_printed = false;
 
                 for (auto d: donor_nodes) {
-                    if (T.is_ancestor(nid_to_consider,d.name)) {
+                    if (d.name == nid_to_consider || T.is_ancestor(nid_to_consider,d.name)) {
                         continue;
                     }
+
+                    
+                    /* Quan: Below loops are to narrow the range of breakpoint by finding minimum left side and maximum right side */
+                    /* and maximum right side */
+                    /* and can be optimized by 2-pointer */
+                    /* but we know that there is a hash map inside Pruned_Sample*/
+                    
+                    
                     for (auto a:acceptor_nodes) {
-                        if (T.is_ancestor(nid_to_consider,a.name)) {
+                        if (a.name == nid_to_consider || T.is_ancestor(nid_to_consider,a.name)) {
                             continue;
                         }
+                        
                         // Ensure donor and acceptor are not the same and
-                        // neither of them is a descendant of the recombinant
                         // node total parsimony is less than the maximum allowed
-                        if ((d.name!=a.name) && (d.name!=nid_to_consider) && (a.name!=nid_to_consider) &&
-                                //(!T.is_ancestor(nid_to_consider,d.name)) && (!T.is_ancestor(nid_to_consider,a.name)) &&
-                                (orig_parsimony >= d.parsimony + a.parsimony + parsimony_improvement)) {
+                        if ((d.name!=a.name) &&
+                        //(!T.is_ancestor(nid_to_consider,d.name)) && (!T.is_ancestor(nid_to_consider,a.name)) &&
+                        (orig_parsimony >= d.parsimony + a.parsimony + parsimony_improvement)) {
+                            
                             Pruned_Sample donor("curr-donor");
                             donor.sample_mutations.clear();
-                            acceptor.sample_mutations.clear();
-
+        
                             for (auto anc: T.rsearch(d.name, true)) {
                                 for (auto mut: anc->mutations) {
                                     donor.add_mutation(mut);
@@ -617,54 +658,93 @@ int main(int argc, char** argv) {
 
                             for (auto mut: donor.sample_mutations) {
                                 if ((mut.position > start_range_low) && (mut.position <= start_range_high)) {
-                                    bool in_pruned_sample = false;
-                                    for (auto mut2: pruned_sample.sample_mutations) {
-                                        if (mut.position == mut2.position) {
-                                            in_pruned_sample = true;
-                                        }
-                                    }
-                                    if (!in_pruned_sample) {
+                                    // bool in_pruned_sample = false;
+                                    // for (auto mut2: pruned_sample.sample_mutations) {
+                                    //     if (mut.position == mut2.position) {
+                                    //         in_pruned_sample = true;
+                                    //     }
+                                    // }
+                                    // if (!in_pruned_sample) {
+                                    //     start_range_low = mut.position;
+                                    // }
+                                    
+                                    auto mut2 = lower_bound(
+                                        pruned_sample.sample_mutations.begin(),
+                                        pruned_sample.sample_mutations.end(),
+                                        mut
+                                    );
+                                    
+                                    if (mut2 == pruned_sample.sample_mutations.end() || mut2->position != mut.position) {
                                         start_range_low = mut.position;
                                     }
                                 }
                                 if ((mut.position > end_range_low) && (mut.position <= end_range_high)) {
                                     bool in_pruned_sample = false;
-                                    for (auto mut2: pruned_sample.sample_mutations) {
-                                        if (mut.position == mut2.position) {
-                                            in_pruned_sample = true;
-                                        }
-                                    }
-                                    if (!in_pruned_sample) {
+                                    // for (auto mut2: pruned_sample.sample_mutations) {
+                                    //     if (mut.position == mut2.position) {
+                                    //         in_pruned_sample = true;
+                                    //     }
+                                    // }
+                                    // if (!in_pruned_sample) {
+                                    //     end_range_high = mut.position;
+                                    // }
+                                    auto mut2 = lower_bound(
+                                        pruned_sample.sample_mutations.begin(),
+                                        pruned_sample.sample_mutations.end(),
+                                        mut
+                                    );
+                                    
+                                    if (mut2 == pruned_sample.sample_mutations.end() || mut2->position != mut.position) {
                                         end_range_high = mut.position;
                                     }
                                 }
                             }
-
+        
                             for (auto mut: pruned_sample.sample_mutations) {
                                 if ((mut.position > start_range_low) && (mut.position <= start_range_high)) {
-                                    bool in_pruned_sample = false;
-                                    for (auto mut2: donor.sample_mutations) {
-                                        if (mut.position == mut2.position) {
-                                            in_pruned_sample = true;
-                                        }
-                                    }
-                                    if (!in_pruned_sample) {
+                                    // bool in_pruned_sample = false;
+                                    // for (auto mut2: donor.sample_mutations) {
+                                    //     if (mut.position == mut2.position) {
+                                    //         in_pruned_sample = true;
+                                    //     }
+                                    // }
+                                    // if (!in_pruned_sample) {
+                                    //     start_range_low = mut.position;
+                                    // }
+        
+                                    auto mut2 = lower_bound(
+                                        donor.sample_mutations.begin(),
+                                        donor.sample_mutations.end(),
+                                        mut
+                                    );
+                                    
+                                    if (mut2 == donor.sample_mutations.end() || mut2->position != mut.position) {
                                         start_range_low = mut.position;
                                     }
                                 }
                                 if ((mut.position > end_range_low) && (mut.position <= end_range_high)) {
-                                    bool in_pruned_sample = false;
-                                    for (auto mut2: donor.sample_mutations) {
-                                        if (mut.position == mut2.position) {
-                                            in_pruned_sample = true;
-                                        }
-                                    }
-                                    if (!in_pruned_sample) {
+                                    // bool in_pruned_sample = false;
+                                    // for (auto mut2: donor.sample_mutations) {
+                                    //     if (mut.position == mut2.position) {
+                                    //         in_pruned_sample = true;
+                                    //     }
+                                    // }
+                                    // if (!in_pruned_sample) {
+                                    //     end_range_high = mut.position;
+                                    // }
+        
+                                    auto mut2 = lower_bound(
+                                        donor.sample_mutations.begin(),
+                                        donor.sample_mutations.end(),
+                                        mut
+                                    );
+                                    
+                                    if (mut2 == donor.sample_mutations.end() || mut2->position != mut.position) {
                                         end_range_high = mut.position;
                                     }
                                 }
                             }
-
+                            
                             //tbb_lock.lock();
                             valid_pairs.push_back(Recomb_Interval(d, a, start_range_low, start_range_high, end_range_low, end_range_high));
                             //tbb_lock.unlock();
